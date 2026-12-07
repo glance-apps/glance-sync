@@ -490,6 +490,10 @@ export interface VaultClient {
   intentsBatch(accountId: string, events: VaultIntentEvent[]): Promise<{ written: number; maxSeq: number }>;
   /** Fetches non-expired intent events with seq > since, ascending. One page per call. */
   intentsList(accountId: string, opts?: { since?: number; limit?: number }): Promise<{ rows: VaultIntentRow[]; hasMore: boolean }>;
+  /** Writes this device's opaque capability record for an app (replaces the previous one). */
+  capabilitiesPut(app: string, deviceId: string, accountId: string, record: string): Promise<{ serverMtime: string }>;
+  /** Lists the live capability records for an app, one opaque string per device. */
+  capabilitiesList(app: string, accountId: string): Promise<{ records: string[] }>;
 }
 
 export function createVaultClient(config: {

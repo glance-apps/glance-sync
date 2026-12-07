@@ -178,9 +178,11 @@ Pass `encryptionEnabled: true` in the sync config object stored via `engine.setC
 | `getSalt(accountId)` / `putSalt(accountId, salt)` | Reads/registers the account root-key salt as a `Uint8Array` (first-write-wins). |
 | `intentsBatch(accountId, events)` | Appends intent events (`{ eventId, envelope, expiresAt }`) via `POST /intents/batch`. **Insert-only** — a re-sent `eventId` is a server no-op, so retrying an ambiguous failure is safe. Returns `{ written, maxSeq }`. |
 | `intentsList(accountId, { since, limit })` | One ascending page of non-expired intent events with `seq > since` via `GET /intents/list`. Returns `{ rows, hasMore }`; the server pages at 500. |
+| `capabilitiesPut(app, deviceId, accountId, record)` | Writes this device's capability record for an app via `PUT /capabilities/:app/:deviceId`, replacing its previous one. Returns `{ serverMtime }`. A new device past the server's per-app cap gets `QUOTA_EXCEEDED` with `quota: 'capability-devices'`. |
+| `capabilitiesList(app, accountId)` | The app's live capability records via `GET /capabilities`, one per device. Returns `{ records }`. |
 
-The intents surface is **pure transport**: the `envelope` is opaque here and is
-never decoded or inspected. The codec (and the per-envelope key derivation it
+The intents surface is **pure transport**: the `envelope` (and a capability
+`record`) is opaque here and is never decoded or inspected. The codec (and the per-envelope key derivation it
 needs) stays in `@glance-apps/intents` — see `deriveKeyForSalt` above.
 
 ### Request diagnostics
