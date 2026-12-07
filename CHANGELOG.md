@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-07
+
 ### Added
 
 - `VaultClient.capabilitiesPut(app, deviceId, accountId, record)` and
