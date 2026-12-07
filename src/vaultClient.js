@@ -756,6 +756,14 @@ export function createVaultClient({ vaultUrl, vaultToken, fetchImpl, brake = tru
     }
   };
 
+  const requireNonEmpty = (value, code, message) => {
+    if (typeof value !== 'string' || value === '') {
+      const err = new Error(message);
+      err.code = code;
+      throw err;
+    }
+  };
+
   return {
     /**
      * Upserts a batch of rows. Each row is { entityId, envelope, createdAt }.
@@ -919,6 +927,53 @@ export function createVaultClient({ vaultUrl, vaultToken, fetchImpl, brake = tru
       if (limit != null) query.limit = String(limit);
       const res = await send('intentsList', 'GET', '/intents/list', { query });
       return jsonOrThrow(res, 'intents list', 'intentsList');
+    },
+
+    /**
+     * Writes this device's capability record for an app (intents feature
+     * negotiation). One record per (account, app, device); a rewrite replaces
+     * it. The record is opaque here, like an intent envelope: building and
+     * sealing it is @glance-apps/intents' job.
+     *
+     * A new device past the server's per-app cap is refused with the shared
+     * quota body (quota "capability-devices"), so it surfaces as
+     * QUOTA_EXCEEDED and does not arm the brake.
+     *
+     * PUT {vaultUrl}/capabilities/:app/:deviceId
+     *   body { accountId, record }
+     *
+     * @param {string} app       - reverse-DNS app id, e.g. "app.dayglance"
+     * @param {string} deviceId
+     * @param {string} accountId
+     * @param {string} record    - serialized capability record
+     * @returns {Promise<{ serverMtime: string }>}
+     */
+    async capabilitiesPut(app, deviceId, accountId, record) {
+      requireAccountId(accountId, 'capabilities put');
+      requireNonEmpty(app, 'APP_REQUIRED', 'capabilities put: app is required.');
+      requireNonEmpty(deviceId, 'DEVICE_ID_REQUIRED', 'capabilities put: deviceId is required.');
+      requireNonEmpty(record, 'RECORD_REQUIRED', 'capabilities put: record must be a non-empty string.');
+      const path = `/capabilities/${encodeURIComponent(app)}/${encodeURIComponent(deviceId)}`;
+      const res = await send('capabilitiesPut', 'PUT', path, { body: { accountId, record } });
+      return jsonOrThrow(res, 'capabilities put', 'capabilitiesPut');
+    },
+
+    /**
+     * Lists the live capability records for an app, one per device, as the
+     * opaque strings they were written as. Records past the server's
+     * retention are already left out.
+     *
+     * GET {vaultUrl}/capabilities?app=&accountId=
+     *
+     * @param {string} app
+     * @param {string} accountId
+     * @returns {Promise<{ records: string[] }>}
+     */
+    async capabilitiesList(app, accountId) {
+      requireAccountId(accountId, 'capabilities list');
+      requireNonEmpty(app, 'APP_REQUIRED', 'capabilities list: app is required.');
+      const res = await send('capabilitiesList', 'GET', '/capabilities', { query: { app, accountId } });
+      return jsonOrThrow(res, 'capabilities list', 'capabilitiesList');
     },
   };
 }

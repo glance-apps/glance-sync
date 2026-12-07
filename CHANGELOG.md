@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `VaultClient.capabilitiesPut(app, deviceId, accountId, record)` and
+  `VaultClient.capabilitiesList(app, accountId)` for the vault's
+  `/capabilities` surface (intents feature negotiation,
+  glance-apps/glance-intents#24). Both go through the brake and the meter like
+  every other method. The record is opaque here; building and parsing it is
+  `@glance-apps/intents`' job (`vaultCapabilityPutBody`,
+  `parseVaultCapabilityList`). The per-app device cap arrives as
+  `QUOTA_EXCEEDED` (`quota: 'capability-devices'`) and does not arm the brake.
+
 ## [2.4.0] - 2026-11-04
 
 ### Added

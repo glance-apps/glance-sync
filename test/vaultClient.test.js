@@ -423,6 +423,104 @@ describe('intents transport', () => {
   });
 });
 
+// ═══════════════════ the capabilities transport ═══════════════════
+//
+// Intents feature negotiation (glance-apps/glance-intents#24): one opaque
+// record per (account, app, device). The wire shapes match glance-vault's
+// /capabilities routes and @glance-apps/intents' vaultCapabilityPutBody /
+// parseVaultCapabilityList.
+
+describe('capabilities transport', () => {
+  const ARGS = { vaultUrl: 'https://vault.example', vaultToken: 'tok' };
+  const RECORD = '{"v":1,"encrypted":true,"written_at":"2026-12-07T00:00:00.000Z","salt":"s","iv":"i","ciphertext":"c"}';
+
+  it('capabilitiesPut PUTs {base}/capabilities/:app/:deviceId with { accountId, record }', async () => {
+    const { calls, fetchImpl } = makeRecordingFetch(() => jsonResponse(200, { serverMtime: '2026-12-07T00:00:01.000Z' }));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    const result = await client.capabilitiesPut('app.dayglance', 'dev-1', 'house-1', RECORD);
+
+    expect(calls).toHaveLength(1);
+    const { url, init } = calls[0];
+    expect(url).toBe('https://vault.example/capabilities/app.dayglance/dev-1');
+    expect(init.method).toBe('PUT');
+    expect(init.headers.Authorization).toBe('Bearer tok');
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toEqual({ accountId: 'house-1', record: RECORD });
+    expect(result).toEqual({ serverMtime: '2026-12-07T00:00:01.000Z' });
+  });
+
+  it('capabilitiesPut encodes the path segments', async () => {
+    const { calls, fetchImpl } = makeRecordingFetch(() => jsonResponse(200, { serverMtime: 'x' }));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    await client.capabilitiesPut('app.dayglance', 'a/b c', 'house-1', RECORD);
+
+    expect(calls[0].url).toBe('https://vault.example/capabilities/app.dayglance/a%2Fb%20c');
+  });
+
+  it('capabilitiesList GETs {base}/capabilities?app=&accountId= and passes { records } through', async () => {
+    const { calls, fetchImpl } = makeRecordingFetch(() => jsonResponse(200, { records: [RECORD, 'opaque'] }));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    const result = await client.capabilitiesList('app.dayglance', 'house-1');
+
+    expect(calls[0].url).toBe('https://vault.example/capabilities?app=app.dayglance&accountId=house-1');
+    expect(calls[0].init.method).toBe('GET');
+    expect(calls[0].init.body).toBeUndefined();
+    expect(result).toEqual({ records: [RECORD, 'opaque'] });
+  });
+
+  it('validates arguments before touching the wire', async () => {
+    const { calls, fetchImpl } = makeRecordingFetch(() => jsonResponse(200, {}));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    await expect(client.capabilitiesPut('app.dayglance', 'dev-1', ' ', RECORD)).rejects.toMatchObject({ code: 'ACCOUNT_ID_REQUIRED' });
+    await expect(client.capabilitiesPut('', 'dev-1', 'house-1', RECORD)).rejects.toMatchObject({ code: 'APP_REQUIRED' });
+    await expect(client.capabilitiesPut('app.dayglance', '', 'house-1', RECORD)).rejects.toMatchObject({ code: 'DEVICE_ID_REQUIRED' });
+    await expect(client.capabilitiesPut('app.dayglance', 'dev-1', 'house-1', '')).rejects.toMatchObject({ code: 'RECORD_REQUIRED' });
+    await expect(client.capabilitiesPut('app.dayglance', 'dev-1', 'house-1', { v: 1 })).rejects.toMatchObject({ code: 'RECORD_REQUIRED' });
+    await expect(client.capabilitiesList('app.dayglance', undefined)).rejects.toMatchObject({ code: 'ACCOUNT_ID_REQUIRED' });
+    await expect(client.capabilitiesList(undefined, 'house-1')).rejects.toMatchObject({ code: 'APP_REQUIRED' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('the per-app device cap surfaces QUOTA_EXCEEDED and does not arm the brake', async () => {
+    const body = { error: 'quota exceeded', quota: 'capability-devices', limit: 64, used: 64, requested: 1 };
+    const { fetchImpl } = makeRecordingFetch(() => jsonResponse(429, body));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    await expect(client.capabilitiesPut('app.dayglance', 'dev-65', 'house-1', RECORD)).rejects.toMatchObject({
+      code: 'QUOTA_EXCEEDED',
+      status: 429,
+      quota: { quota: 'capability-devices', limit: 64, used: 64, requested: 1 },
+    });
+    expect(isVaultRateLimited()).toBe(false);
+  });
+
+  it('a rate-limit 429 arms the brake, and a braked client sends nothing', async () => {
+    const { calls, fetchImpl } = makeRecordingFetch(() => jsonResponse(429, { error: 'too many requests' }));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    await expect(client.capabilitiesList('app.dayglance', 'house-1')).rejects.toMatchObject({ status: 429 });
+    expect(isVaultRateLimited()).toBe(true);
+
+    await expect(client.capabilitiesPut('app.dayglance', 'dev-1', 'house-1', RECORD)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('counts both methods in the meter under their own labels', async () => {
+    const { fetchImpl } = makeRecordingFetch((url) =>
+      jsonResponse(200, url.includes('?') ? { records: [] } : { serverMtime: 'x' }));
+    const client = createVaultClient({ ...ARGS, fetchImpl });
+
+    await client.capabilitiesPut('app.dayglance', 'dev-1', 'house-1', RECORD);
+    await client.capabilitiesList('app.dayglance', 'house-1');
+
+    expect(getVaultStats().requests.byMethod).toMatchObject({ capabilitiesPut: 1, capabilitiesList: 1 });
+  });
+});
+
 // ═══════════════════ 1.11.0: the device-wide brake ═══════════════════
 //
 // One brake per bundle realm, gating every client call. The semantics ported
